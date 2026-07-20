@@ -1,0 +1,148 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    classification_report,
+    confusion_matrix,
+    roc_auc_score,
+    roc_curve,
+    precision_score,
+    recall_score,
+    f1_score
+)
+
+# ==========================================
+# 1. LOAD / GENERATE DATASET
+# ==========================================
+def load_data():
+    """
+    Generates a realistic synthetic credit dataset. 
+    Replace this with: `return pd.read_csv('your_credit_dataset.csv')`
+    """
+    np.random.seed(42)
+    n_samples = 1000
+
+    data = pd.DataFrame({
+        'income': np.random.normal(55000, 15000, n_samples).clip(15000, 150000),
+        'debts': np.random.normal(12000, 5000, n_samples).clip(0, 50000),
+        'payment_history_score': np.random.randint(300, 850, n_samples),
+        'age': np.random.randint(21, 65, n_samples),
+        'employment_status': np.random.choice(['Employed', 'Self-Employed', 'Unemployed'], n_samples, p=[0.7, 0.2, 0.1]),
+        'num_credit_cards': np.random.randint(1, 8, n_samples)
+    })
+
+    # Rule-based credit risk logic to derive target (1 = High Risk/Default, 0 = Low Risk)
+    risk_score = (
+        (data['debts'] / data['income']) * 3.0 - 
+        (data['payment_history_score'] / 100) + 
+        np.where(data['employment_status'] == 'Unemployed', 1.5, 0)
+    )
+    data['credit_risk'] = (risk_score > np.median(risk_score)).astype(int)
+
+    return data
+
+# Load data
+df = load_data()
+print("Dataset Snapshot:")
+print(df.head())
+print("\nTarget Distribution (0 = Good Credit, 1 = High Risk):")
+print(df['credit_risk'].value_counts())
+
+# ==========================================
+# 2. FEATURE PREPROCESSING & SPLIT
+# ==========================================
+X = df.drop(columns=['credit_risk'])
+y = df['credit_risk']
+
+numerical_cols = ['income', 'debts', 'payment_history_score', 'age', 'num_credit_cards']
+categorical_cols = ['employment_status']
+
+# Preprocessing pipelines for numerical & categorical features
+num_transformer = Pipeline(steps=[
+    ('imputer', SimpleImputer(strategy='median')),
+    ('scaler', StandardScaler())
+])
+
+cat_transformer = Pipeline(steps=[
+    ('imputer', SimpleImputer(strategy='most_frequent')),
+    ('onehot', OneHotEncoder(handle_unknown='ignore'))
+])
+
+preprocessor = ColumnTransformer(
+    transformers=[
+        ('num', num_transformer, numerical_cols),
+        ('cat', cat_transformer, categorical_cols)
+    ]
+)
+
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+
+# ==========================================
+# 3. MODEL TRAINING & EVALUATION
+# ==========================================
+models = {
+    "Logistic Regression": LogisticRegression(random_state=42),
+    "Random Forest": RandomForestClassifier(n_estimators=100, random_state=42)
+}
+
+results = {}
+
+for name, model in models.items():
+    # Build complete execution pipeline
+    clf = Pipeline(steps=[('preprocessor', preprocessor), ('classifier', model)])
+    clf.fit(X_train, y_train)
+
+    # Predictions & probabilities
+    y_pred = clf.predict(X_test)
+    y_proba = clf.predict_proba(X_test)[:, 1]
+
+    # Calculate metrics
+    precision = precision_score(y_test, y_pred)
+    recall = recall_score(y_test, y_pred)
+    f1 = f1_score(y_test, y_pred)
+    roc_auc = roc_auc_score(y_test, y_proba)
+
+    results[name] = {
+        'model': clf,
+        'precision': precision,
+        'recall': recall,
+        'f1': f1,
+        'roc_auc': roc_auc,
+        'y_proba': y_proba
+    }
+
+    print("\n" + "="*40)
+    print(f" Performance Summary: {name} ")
+    print("="*40)
+    print(f"Precision : {precision:.4f}")
+    print(f"Recall    : {recall:.4f}")
+    print(f"F1 Score  : {f1:.4f}")
+    print(f"ROC-AUC   : {roc_auc:.4f}\n")
+    print("Detailed Classification Report:\n", classification_report(y_test, y_pred))
+
+# ==========================================
+# 4. ROC-AUC PLOT GENERATION
+# ==========================================
+plt.figure(figsize=(8, 6))
+for name, res in results.items():
+    fpr, tpr, _ = roc_curve(y_test, res['y_proba'])
+    plt.plot(fpr, tpr, label=f"{name} (AUC = {res['roc_auc']:.2f})")
+
+plt.plot([0, 1], [0, 1], 'k--', label="Random Guessing")
+plt.xlabel("False Positive Rate")
+plt.ylabel("True Positive Rate")
+plt.title("ROC-AUC Curve - Credit Scoring Models")
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+plt.savefig("roc_auc_curve.png")
+print("Saved ROC Curve plot as 'roc_auc_curve.png'.")
